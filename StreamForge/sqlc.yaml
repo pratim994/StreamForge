@@ -1,0 +1,13 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    schema:
+      - "migrations/000001_init.up.sql"
+      - "migrations/000003_event_history.up.sql"
+      - "migrations/000004_catalog_cursor_indexes.up.sql"
+    queries: "internal/database/queries"
+    gen:
+      go:
+        package: "dbgen"
+        out: "internal/database/dbgen"
+        sql_package: "pgx/v5"

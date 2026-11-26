@@ -1,0 +1,262 @@
+openapi: 3.1.0
+info:
+  title: StreamForge API
+  version: 0.1.0
+  description: Synthetic media catalog, authentication, library, playlist, entitlement, and outbox API.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/admin/outbox:
+    get:
+      summary: Inspect recent outbox events
+      security: [{outboxBearer: []}]
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200': {description: Recent event delivery state}
+        '404': {description: Not found when the admin token is absent or invalid}
+  /v1/admin/users/{id}/subscription:
+    put:
+      summary: Set a user's subscription state without a payment action
+      security: [{subscriptionAdmin: []}]
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tier, status]
+              properties:
+                tier: {type: string, enum: [free, premium]}
+                status: {type: string, enum: [active, canceled, expired]}
+                expires_at: {type: [string, 'null'], format: date-time}
+      responses: {'200': {description: Subscription state updated}, '404': {description: Invalid admin token}}
+  /v1/auth/register:
+    post:
+      summary: Register an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                password: {type: string, minLength: 12, maxLength: 256}
+      responses:
+        '201': {description: Account and token pair created}
+        '400': {description: Invalid request or email already exists}
+  /v1/auth/login:
+    post:
+      summary: Authenticate with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, minLength: 1}
+      responses:
+        '200': {description: Token pair}
+        '401': {description: Invalid credentials}
+  /v1/auth/refresh:
+    post:
+      summary: Rotate a refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string}
+      responses:
+        '200': {description: Rotated token pair}
+        '401': {description: Invalid, expired, or replayed refresh token}
+  /v1/auth/logout:
+    post:
+      summary: Revoke a refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string}
+      responses:
+        '204': {description: Token revoked}
+  /v1/me/library:
+    get:
+      summary: List the authenticated user's library
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200': {description: Paginated saved tracks}
+        '401': {description: Authentication required}
+  /v1/me/library/tracks/{id}:
+    put:
+      summary: Save a track to the authenticated user's library
+      security: [{bearerAuth: []}]
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '204': {description: Track saved or already present}
+        '401': {description: Authentication required}
+        '404': {description: Track not found}
+    delete:
+      summary: Remove a track from the authenticated user's library
+      security: [{bearerAuth: []}]
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses: {'204': {description: Track removed or already absent}, '401': {description: Authentication required}, '404': {description: Track not found}}
+  /v1/me/playlists:
+    get:
+      summary: List the authenticated user's playlists
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+      responses: {'200': {description: Playlist page}}
+    post:
+      summary: Create a playlist
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 100}
+                description: {type: string, maxLength: 2000}
+      responses: {'201': {description: Created playlist and ETag}, '409': {description: Name already exists}}
+  /v1/me/playlists/{id}:
+    get:
+      summary: Get a playlist and its ordered tracks
+      security: [{bearerAuth: []}]
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses: {'200': {description: Playlist and tracks}, '404': {description: Playlist not found}}
+    patch:
+      summary: Update playlist metadata using optimistic concurrency
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: If-Match, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {name: {type: string, maxLength: 100}, description: {type: string, maxLength: 2000}}
+      responses: {'200': {description: Updated playlist with new ETag}, '409': {description: Stale version}}
+    delete:
+      summary: Delete a playlist using optimistic concurrency
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: If-Match, required: true, schema: {type: string}}
+      responses: {'204': {description: Deleted}, '409': {description: Stale version}}
+  /v1/me/playlists/{id}/tracks:
+    post:
+      summary: Add a track at the next playlist position
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: If-Match, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [track_id]
+              properties: {track_id: {type: string, format: uuid}}
+      responses: {'204': {description: Added with a new ETag}, '409': {description: Stale version or duplicate track}}
+  /v1/me/playlists/{id}/tracks/{trackId}:
+    delete:
+      summary: Remove a playlist track using optimistic concurrency
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: trackId, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: If-Match, required: true, schema: {type: string}}
+      responses: {'204': {description: Removed with a new ETag}, '409': {description: Stale version}}
+  /v1/me/tracks/{id}/access:
+    get:
+      summary: Check whether the authenticated user can access a track
+      security: [{bearerAuth: []}]
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses: {'200': {description: Access decision}, '404': {description: Track not found}}
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        '200': {description: Process is alive}
+  /readyz:
+    get:
+      summary: Database readiness probe
+      responses:
+        '200': {description: Database is ready}
+        '503': {description: Database is unavailable}
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses: {'200': {description: Prometheus text exposition format}}
+  /v1/catalog/tracks:
+    get:
+      summary: Search catalog tracks
+      parameters:
+        - {in: query, name: q, schema: {type: string}}
+        - {in: query, name: artist_id, schema: {type: string, format: uuid}}
+        - {in: query, name: album_id, schema: {type: string, format: uuid}}
+        - {in: query, name: genre, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: cursor, schema: {type: string, description: Opaque stable pagination cursor}}
+      responses:
+        '200': {description: Track page with items, total, limit, and next_cursor}
+        '400': {description: Invalid pagination or cursor}
+  /v1/catalog/tracks/{id}:
+    get:
+      summary: Get track details
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Track}
+        '404': {description: Track not found}
+  /v1/catalog/albums/{id}:
+    get:
+      summary: Get album details
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Album}
+        '404': {description: Album not found}
+  /v1/catalog/artists/{id}:
+    get:
+      summary: Get artist details
+      parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Artist}
+        '404': {description: Artist not found}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    outboxBearer:
+      type: http
+      scheme: bearer
+      description: OUTBOX_ADMIN_TOKEN configured on the API.
+    subscriptionAdmin:
+      type: http
+      scheme: bearer
+      description: SUBSCRIPTION_ADMIN_TOKEN configured on the API.
